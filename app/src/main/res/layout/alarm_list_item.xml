@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginLeft="12dp"
+    android:layout_marginTop="6dp"
+    android:layout_marginRight="12dp"
+    android:layout_marginBottom="6dp"
+    android:background="@drawable/card_bg"
+    android:orientation="horizontal"
+    android:padding="14dp">
+
+    <!-- Left column: the alarm name is the primary content, on top;
+         info / note / next-ring lines below it, unchanged. -->
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/itemName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/ink"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/itemInfo"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/ink_secondary"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/itemNote"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:textColor="@color/ink_secondary"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/itemNext"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/ok_green"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Right column: time on top, switch below, right-aligned in one
+         column. The switch is lengthened (switchMinWidth) so its track is
+         about as wide as the 26sp time text ("07:30" ≈ 68dp). -->
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_vertical"
+        android:gravity="end"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/itemTime"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="@color/teal_dark"
+            android:textSize="26sp"
+            android:textStyle="bold" />
+
+        <!-- focusable=false is essential: otherwise the Switch steals the row's
+             click and long-click, so tap-to-edit and the long-press menu never fire. -->
+        <Switch
+            android:id="@+id/itemSwitch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:focusable="false"
+            android:focusableInTouchMode="false"
+            android:switchMinWidth="72dp"
+            android:thumbTint="@color/teal"
+            android:trackTint="@color/teal_mid" />
+    </LinearLayout>
+</LinearLayout>

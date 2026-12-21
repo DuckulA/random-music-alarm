@@ -1,0 +1,16 @@
+# Gradle / Android build outputs
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+
+# Signing key and passwords — never publish these.
+# The release keystore is the identity for updates on the author's phone;
+# anyone building from source should use their own keystore (or debug build).
+signing/
+
+# OS files
+.DS_Store
