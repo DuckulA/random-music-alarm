@@ -33,6 +33,10 @@ class RingService : Service() {
         const val ACTION_TRACK_CHANGED = "com.forum.randomalarm.TRACK_CHANGED"
         const val CHANNEL_ID = "ring_channel"
         const val NOTIF_ID = 1001
+        /** Notification id for the "music-folder grant lost" warning
+         *  (v2.6). Separate from NOTIF_ID so it never replaces the
+         *  foreground ring notification. */
+        const val NOTIF_ID_FOLDER_LOST = 1002
         const val KEY_PREV_VOLUME = "prev_alarm_volume"
         const val KEY_RING_TRACK = "ring_track_name"
         const val KEY_RING_ALARM_ID = "ring_alarm_id"
@@ -129,6 +133,51 @@ class RingService : Service() {
             .build()
     }
 
+    /**
+     * Tells the user the music-folder grant is gone (v2.6). Tapping the
+     * notification opens MainActivity, whose onResume shows the re-pick
+     * banner. Posted on the existing ring channel; a separate id so it
+     * never replaces the foreground ring notification. If notifications
+     * are switched off it simply does not appear — the diagnostic log
+     * line written next to it still records the fallback.
+     */
+    private fun postFolderPermissionLostNotification() {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = NotificationChannel(
+                    CHANNEL_ID, "闹钟响铃", NotificationManager.IMPORTANCE_HIGH
+                )
+                ch.description = "闹钟响铃时的前台通知"
+                nm.createNotificationChannel(ch)
+            }
+            val openIntent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            val pi = PendingIntent.getActivity(
+                this, NOTIF_ID_FOLDER_LOST, openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(this, CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(this)
+            }
+            val notif = builder
+                .setContentTitle("闹钟音乐授权丢失，请重新选择文件夹")
+                .setContentText("音乐文件夹读不到了，这次只响了系统铃声。点我打开 App 重新选择。")
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .setCategory(Notification.CATEGORY_ALARM)
+                .build()
+            nm.notify(NOTIF_ID_FOLDER_LOST, notif)
+        } catch (e: Exception) {
+            DiagLog.log(this, "响铃", "授权丢失通知发不出去：${e.javaClass.simpleName}")
+        }
+    }
+
     private fun startRinging(alarm: Alarm) {
         stopPlayerOnly()
         ringing = false
@@ -150,6 +199,19 @@ class RingService : Service() {
         val unlocked = um?.isUserUnlocked ?: true
         var track: Uri? = null
         var trackName = ""
+        // Grant-lost check (v2.6): the folder string is still stored,
+        // but the persisted grant may be gone (e.g. an app clone holding
+        // the same grant was deleted). pickNext would then return null
+        // and the ring would silently fall back to the system sound —
+        // say so in the log and notify the user now, so it is fixed
+        // before the next morning instead of discovered after another
+        // silent ring. The fallback itself stays untouched.
+        val folderLost = alarm.folderUri.isNotEmpty() &&
+            !MusicPicker.hasFolderPermission(this, Uri.parse(alarm.folderUri))
+        if (folderLost) {
+            DiagLog.log(this, "响铃", "音乐文件夹不可读：授权可能已丢失，已用系统铃声兜底")
+            postFolderPermissionLostNotification()
+        }
         if (!unlocked) {
             DiagLog.log(this, "响铃", "锁屏下音乐不可读，走系统铃声兜底")
         } else try {
@@ -158,7 +220,8 @@ class RingService : Service() {
                 trackName = MusicPicker.displayName(this, track)
                 AlarmStore.saveOne(this, alarm)
                 DiagLog.log(this, "响铃", "随机抽到：$trackName")
-            } else {
+            } else if (!folderLost) {
+                // folderLost already logged its own (specific) line above.
                 DiagLog.log(this, "响铃", "文件夹里没歌或未选文件夹，走系统铃声兜底")
             }
         } catch (e: Exception) {

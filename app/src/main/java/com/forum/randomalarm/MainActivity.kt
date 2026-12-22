@@ -41,6 +41,14 @@ class MainActivity : Activity() {
     private var permExpanded = false
     private var permUserToggled = false
 
+    /** System folder-picker request code for re-granting a lost music
+     *  folder (v2.6). Distinct from AlarmEditActivity's REQ_FOLDER. */
+    private val reqFolderRepick = 2002
+    /** Alarm ids whose folder grant was lost at the last check — only
+     *  log when this set changes, so every onResume does not spam the
+     *  diagnostic log with the same warning. */
+    private var lastLostFolderIds: Set<String> = emptySet()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // One-time migration of alarms + diag log from the old
@@ -83,6 +91,9 @@ class MainActivity : Activity() {
         }
         findViewById<Button>(R.id.diagButton).setOnClickListener {
             showDiagnostics()
+        }
+        findViewById<Button>(R.id.folderPermButton).setOnClickListener {
+            repickFolder()
         }
 
         // Collapsible permission banner: tap the header to expand/collapse.
@@ -128,6 +139,7 @@ class MainActivity : Activity() {
         alarms = AlarmStore.load(this)
         adapter.setData(alarms)
         refreshPermissionCard()
+        checkFolderPermissions()
         checkMissedAlarms()
         // If an alarm is ringing right now, go straight to the ring
         // screen (its slider is the only way to stop the current ring).
@@ -240,6 +252,89 @@ class MainActivity : Activity() {
                 if (rang > 0) "（其中 $rang 个已响）" else "" +
                 if (missed == 0) "，无错过" else "，$missed 个错过已补响"
         )
+    }
+
+    /**
+     * Music-folder grant check (v2.6): an alarm whose folder URI is
+     * stored but whose persisted grant is gone rings the system sound
+     * instead of its music, with nothing in the settings looking wrong.
+     * The classic trigger is deleting an app clone that also held a
+     * grant for the same folder — the system drops the shared grant.
+     * Shows the re-pick banner (never a Toast: this must not be
+     * missable) as long as at least one alarm is affected; hides it
+     * again once every folder is readable.
+     */
+    private fun checkFolderPermissions() {
+        val lost = alarms.filter { it.folderUri.isNotEmpty() &&
+            !MusicPicker.hasFolderPermission(this, Uri.parse(it.folderUri)) }
+        val banner = findViewById<LinearLayout>(R.id.folderPermBanner)
+        if (lost.isEmpty()) {
+            banner.visibility = View.GONE
+            lastLostFolderIds = emptySet()
+            return
+        }
+        findViewById<TextView>(R.id.folderPermText).text =
+            "音乐文件夹授权已丢失（${lost.size} 个闹钟受影响）"
+        banner.visibility = View.VISIBLE
+        val ids = lost.map { it.id }.toSet()
+        if (ids != lastLostFolderIds) {
+            lastLostFolderIds = ids
+            DiagLog.log(
+                this, "授权检查",
+                "音乐文件夹授权丢失：${lost.size} 个闹钟" +
+                    "（${lost.joinToString("、") { it.name }}），" +
+                    "已在主界面提示重新选择文件夹"
+            )
+        }
+    }
+
+    /** Opens the system folder picker so the user can re-grant the
+     *  music folder once (see onActivityResult). */
+    private fun repickFolder() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        startActivityForResult(intent, reqFolderRepick)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != reqFolderRepick || resultCode != RESULT_OK) return
+        val uri: Uri? = data?.data
+        if (uri == null) {
+            Toast.makeText(this, "没有选到文件夹", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            // Same flags as the folder pick in AlarmEditActivity (proven
+            // by the user's own recovery on 2026-12-22): only
+            // FLAG_GRANT_READ_URI_PERMISSION. The persistable bit belongs
+            // on the picker's Intent, not on this call.
+            contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (e: Exception) {
+            Toast.makeText(this, "无法保存该文件夹授权，请重试", Toast.LENGTH_LONG).show()
+            DiagLog.log(this, "授权恢复", "重新选择后保存授权失败：${e.javaClass.simpleName}")
+            return
+        }
+        // The grant is back only if the user picked the same folder the
+        // alarms use. A different folder leaves the banner up (and the
+        // count in it updated) instead of pretending all is fixed.
+        val stillLost = alarms.filter { it.folderUri.isNotEmpty() &&
+            !MusicPicker.hasFolderPermission(this, Uri.parse(it.folderUri)) }
+        if (stillLost.isEmpty()) {
+            findViewById<LinearLayout>(R.id.folderPermBanner).visibility = View.GONE
+            lastLostFolderIds = emptySet()
+            DiagLog.log(this, "授权恢复", "重新选择文件夹后授权已恢复，全部闹钟恢复")
+            Toast.makeText(this, "授权已恢复，所有闹钟恢复正常", Toast.LENGTH_SHORT).show()
+        } else {
+            checkFolderPermissions()
+            Toast.makeText(
+                this, "选的文件夹和闹钟用的不一样，请选择闹钟原来用的那个文件夹",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     /** Rings one specific alarm right now, end to end, so the whole

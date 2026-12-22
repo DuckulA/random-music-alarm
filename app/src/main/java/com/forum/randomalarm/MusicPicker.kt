@@ -61,6 +61,29 @@ object MusicPicker {
         return out
     }
 
+    /**
+     * True when the app still holds a persisted read grant for this SAF
+     * tree URI. The grant can vanish while the folder string stored in
+     * the alarm stays put — e.g. an app clone (same package, another
+     * user space) that also held a grant for the same folder is deleted
+     * and the system drops the shared grant. A lost grant makes
+     * listAudioFiles() throw SecurityException (caught -> empty list),
+     * so the ring silently falls back to the system sound while the
+     * settings still show the folder. The matching rule itself lives in
+     * FolderPermission.isUriAuthorized (pure Kotlin, JVM-tested).
+     */
+    fun hasFolderPermission(context: Context, treeUri: Uri): Boolean {
+        if (treeUri.toString().isEmpty()) return false
+        return try {
+            val persisted = context.contentResolver.persistedUriPermissions.map {
+                it.uri.toString() to it.isReadPermission
+            }
+            FolderPermission.isUriAuthorized(persisted, treeUri.toString())
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     /** Returns the picked track URI, or null when the folder has no playable files. */
     fun pickNext(context: Context, alarm: Alarm): Uri? {
         if (alarm.folderUri.isEmpty()) return null

@@ -305,6 +305,53 @@
         android:textSize="13sp"
         android:visibility="gone" />
 
+    <!-- Music-folder grant lost banner (v2.6): shown when any alarm's
+         folder can no longer be read although its folder string is still
+         stored — e.g. an app clone holding the same grant was deleted.
+         The button re-opens the system folder picker; picking the same
+         folder once restores the grant for every alarm that uses it. -->
+    <LinearLayout
+        android:id="@+id/folderPermBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="12dp"
+        android:layout_marginTop="10dp"
+        android:layout_marginRight="12dp"
+        android:background="@drawable/perm_card_bg"
+        android:orientation="vertical"
+        android:padding="14dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/folderPermText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="音乐文件夹授权已丢失"
+            android:textColor="@color/danger"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="可能因为删除了应用分身。重新选择文件夹一次，所有闹钟就恢复了。"
+            android:textColor="@color/ink"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/folderPermButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/btn_primary"
+            android:paddingTop="10dp"
+            android:paddingBottom="10dp"
+            android:text="重新选择音乐文件夹"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp" />
+    </LinearLayout>
+
     <ListView
         android:id="@+id/alarmList"
         android:layout_width="match_parent"
