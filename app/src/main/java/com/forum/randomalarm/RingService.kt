@@ -90,7 +90,7 @@ class RingService : Service() {
                         this, "响铃失败",
                         "startForeground 失败：${e.javaClass.simpleName}，改发全屏通知"
                     )
-                    RingStarter.postFallbackNotification(this, alarm)
+                    RingStarter.postFallbackNotification(this, alarm, ringTrigger)
                 }
                 startRinging(alarm)
                 return START_STICKY

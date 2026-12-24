@@ -51,6 +51,20 @@ object RingStarter {
     fun startRing(
         context: Context, alarm: Alarm, source: String, trigger: Long = 0L
     ): Boolean {
+        // v2.7 backstop: every ring path passes through here, so a stale
+        // trigger can never ring even if a caller forgets its own window
+        // check. Snooze / test rings pass trigger = 0 and are never
+        // gated — they are user-initiated, not catch-ups.
+        if (CatchUp.isTooLate(trigger)) {
+            val now = System.currentTimeMillis()
+            DiagLog.log(
+                context, "响铃",
+                "$source：已错过 10 分钟以上，不补响：${alarm.name}" +
+                    "（应响 ${Scheduler.fmt(trigger)}，发现时 ${Scheduler.fmt(now)}）"
+            )
+            MissedNotice.record(context, alarm.name, trigger, now)
+            return false
+        }
         DiagLog.log(
             context, "响铃",
             "触发来源=$source 闹钟=${alarm.name} " +
@@ -85,13 +99,17 @@ object RingStarter {
                 context, "响铃失败",
                 "前台服务启动被拒：${e.javaClass.simpleName}，改走全屏通知兜底"
             )
-            postFallbackNotification(context, alarm)
+            postFallbackNotification(context, alarm, trigger)
             false
         }
     }
 
-    /** High-priority CATEGORY_ALARM notification with a full-screen intent. */
-    fun postFallbackNotification(context: Context, alarm: Alarm) {
+    /** High-priority CATEGORY_ALARM notification with a full-screen intent.
+     *  [trigger] is the scheduled occurrence this ring belongs to (0 when
+     *  unknown); it rides along in the intent so the ring screen can
+     *  refuse a notification tapped more than 10 minutes late (v2.7)
+     *  instead of ringing hours late. */
+    fun postFallbackNotification(context: Context, alarm: Alarm, trigger: Long = 0L) {
         try {
             val nm =
                 context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -105,6 +123,7 @@ object RingStarter {
             }
             val openIntent = Intent(context, RingActivity::class.java).apply {
                 putExtra(Scheduler.EXTRA_ALARM_ID, alarm.id)
+                if (trigger > 0L) putExtra(Scheduler.EXTRA_TRIGGER, trigger)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             val fullScreen = PendingIntent.getActivity(

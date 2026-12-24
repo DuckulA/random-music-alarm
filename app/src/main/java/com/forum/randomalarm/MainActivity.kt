@@ -96,6 +96,18 @@ class MainActivity : Activity() {
             repickFolder()
         }
 
+        // Missed-alarm notice (v2.7): tap to dismiss it (records cleared).
+        findViewById<TextView>(R.id.missedNotice).setOnClickListener {
+            MissedNotice.clear(this)
+            it.visibility = View.GONE
+        }
+
+        // Version line at the bottom of the screen (v2.7): read from the
+        // package itself so it can never go stale.
+        val version = appVersionText()
+        findViewById<TextView>(R.id.versionText).text =
+            if (version.isEmpty()) "随机音乐闹钟" else "随机音乐闹钟 $version"
+
         // Collapsible permission banner: tap the header to expand/collapse.
         findViewById<LinearLayout>(R.id.permHeader).setOnClickListener {
             permUserToggled = true
@@ -141,11 +153,37 @@ class MainActivity : Activity() {
         refreshPermissionCard()
         checkFolderPermissions()
         checkMissedAlarms()
+        showMissedNotice()
         // If an alarm is ringing right now, go straight to the ring
         // screen (its slider is the only way to stop the current ring).
         // Runs after the missed-alarm check, so a just-fired 补响 also
         // lands on the ring screen instead of the list.
         jumpToRingIfRinging()
+    }
+
+    /** Version as shown on screen, e.g. "v2.7（18）": versionName +
+     *  versionCode read from the package itself (PackageManager, not
+     *  BuildConfig — the project does not enable BuildConfig). */
+    private fun appVersionText(): String {
+        return try {
+            val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(
+                    packageName, PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, 0)
+            }
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pi.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pi.versionCode.toLong()
+            }
+            "v${pi.versionName}（$code）"
+        } catch (e: Exception) {
+            ""
+        }
     }
 
     /**
@@ -195,9 +233,15 @@ class MainActivity : Activity() {
 
     /**
      * Safety net for the "alarm only rings when I open the app" case: if a
-     * scheduled trigger time has passed (within the last 2 hours) and no
-     * playback was recorded for it, the broadcast was lost or deferred by
-     * the system — ring now instead of waiting for the next occurrence.
+     * scheduled trigger time has passed and no playback was recorded for
+     * it, the broadcast was lost or deferred by the system.
+     *
+     * v2.7: the catch-up window is 10 minutes (user decision 2026-12-24:
+     * "时间如果过了，就别补响了"). Within 10 minutes the alarm rings
+     * now, as before; beyond 10 minutes it is skipped — logged as
+     * "已错过，不补响" (name, scheduled time, discovery time), rescheduled
+     * to its next occurrence, and recorded so the main screen can show
+     * it instead of dropping it silently.
      *
      * Logs one [补查] line on EVERY run, even with nothing missed: the
      * line proves the check ran, and its "已响" count shows whether the
@@ -213,6 +257,7 @@ class MainActivity : Activity() {
         var checked = 0
         var rang = 0
         var missed = 0
+        var skipped = 0
         for (alarm in alarms) {
             val trigger = prefs.getLong(
                 Scheduler.KEY_NEXT_TRIGGER_PREFIX + alarm.id, 0L
@@ -227,31 +272,80 @@ class MainActivity : Activity() {
             // receiver got there first.
             if (trigger < now && lastRing >= trigger) rang++
             if (!alarm.enabled) continue
-            val isMissed = trigger < now &&
-                now - trigger <= 2 * 60 * 60 * 1000L &&
-                lastRing < trigger
-            if (isMissed) {
-                missed++
-                DiagLog.log(
-                    this, "补响",
-                    "打开 App 时发现错过闹钟「${alarm.name}」" +
-                        "（应响 ${timeFmt.format(Date(trigger))}），现在补响"
-                )
-                if (alarm.repeatType == RepeatType.ONCE) {
-                    alarm.enabled = false
-                    AlarmStore.save(this, alarms)
-                } else {
-                    Scheduler.schedule(this, alarm)
+            when (CatchUp.outcome(trigger, lastRing, now)) {
+                CatchUp.Outcome.NOT_MISSED -> { /* nothing to do */ }
+                CatchUp.Outcome.RING_NOW -> {
+                    missed++
+                    DiagLog.log(
+                        this, "补响",
+                        "打开 App 时发现错过闹钟「${alarm.name}」" +
+                            "（应响 ${timeFmt.format(Date(trigger))}），现在补响"
+                    )
+                    if (alarm.repeatType == RepeatType.ONCE) {
+                        alarm.enabled = false
+                        AlarmStore.save(this, alarms)
+                    } else {
+                        Scheduler.schedule(this, alarm)
+                    }
+                    RingStarter.startRing(this, alarm, "打开App补响", trigger)
                 }
-                RingStarter.startRing(this, alarm, "打开App补响", trigger)
+                CatchUp.Outcome.SKIP_TOO_LATE -> {
+                    skipped++
+                    DiagLog.log(
+                        this, "补查",
+                        "已错过，不补响：闹钟「${alarm.name}」" +
+                            "（应响 ${timeFmt.format(Date(trigger))}，" +
+                            "发现时 ${timeFmt.format(Date(now))}，" +
+                            "晚了 ${(now - trigger) / 60_000} 分钟）"
+                    )
+                    MissedNotice.record(this, alarm.name, trigger, now)
+                    if (alarm.repeatType == RepeatType.ONCE) {
+                        alarm.enabled = false
+                        AlarmStore.save(this, alarms)
+                    } else {
+                        Scheduler.schedule(this, alarm)
+                    }
+                }
             }
         }
         DiagLog.log(
             this, "补查",
             "打开 App 检查了 $checked 个闹钟" +
                 if (rang > 0) "（其中 $rang 个已响）" else "" +
-                if (missed == 0) "，无错过" else "，$missed 个错过已补响"
+                if (missed == 0 && skipped == 0) "，无错过"
+                else if (skipped == 0) "，$missed 个错过已补响"
+                else if (missed == 0) "，$skipped 个已错过不补响"
+                else "，$missed 个错过已补响，$skipped 个已错过不补响"
         )
+    }
+
+    /**
+     * Shows alarms that were missed and deliberately not rung (v2.7:
+     * more than 10 minutes late). Records may come from this open
+     * (checkMissedAlarms) or from a background receiver hours earlier,
+     * so they persist until the user taps the notice to dismiss it.
+     * When the phone rebooted since the last open, the notice adds the
+     * likely cause — a system update can switch off vivo autostart —
+     * and points at the existing i管家 guide in the permission card.
+     */
+    private fun showMissedNotice() {
+        val notice = findViewById<TextView>(R.id.missedNotice)
+        val pending = MissedNotice.pending(this)
+        if (pending.isEmpty()) {
+            notice.visibility = View.GONE
+            return
+        }
+        val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+        val lines = pending.joinToString("\n") {
+            "「${it.name}」应响 ${timeFmt.format(Date(it.scheduledMillis))}，没响，已跳过"
+        }
+        var text = "有闹钟到点没响，已跳过（超过 10 分钟不补响）：\n$lines"
+        if (MissedNotice.rebootedSinceLastOpen(this)) {
+            text += "\n可能是系统更新后自启动被关掉了，去 i管家重新开一下（权限设置里有路径）。"
+        }
+        text += "\n点这行可以消除这条提示。"
+        notice.text = text
+        notice.visibility = View.VISIBLE
     }
 
     /**
@@ -351,11 +445,12 @@ class MainActivity : Activity() {
 
     private fun showDiagnostics() {
         val lines = DiagLog.recent(this)
+        val versionLine = "随机音乐闹钟 " + appVersionText()
         val text = if (lines.isEmpty()) {
-            "暂无记录。\n\n排期、触发、响铃、失败都会记在这里；" +
+            "$versionLine\n\n暂无记录。\n\n排期、触发、响铃、失败都会记在这里；" +
                 "下次闹钟没响时，先看这里最后几条写的是哪一步。"
         } else {
-            lines.joinToString("\n")
+            "$versionLine\n\n" + lines.joinToString("\n")
         }
         val tv = TextView(this).apply {
             setText(text)
@@ -375,10 +470,11 @@ class MainActivity : Activity() {
     /** Sends the full diagnostic log as plain text, so the user can send
      * the complete history back for analysis. */
     private fun shareDiagnostics(lines: List<String>) {
+        val versionLine = "随机音乐闹钟 " + appVersionText()
         val text = if (lines.isEmpty()) {
-            "随机音乐闹钟诊断日志：暂无记录。"
+            "$versionLine 诊断日志：暂无记录。"
         } else {
-            "随机音乐闹钟诊断日志（最近 ${lines.size} 条）：\n" +
+            "$versionLine 诊断日志（最近 ${lines.size} 条）：\n" +
                 lines.joinToString("\n")
         }
         val send = Intent(Intent.ACTION_SEND).apply {

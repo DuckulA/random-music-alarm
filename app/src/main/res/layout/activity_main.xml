@@ -352,6 +352,23 @@
             android:textSize="15sp" />
     </LinearLayout>
 
+    <!-- Missed-alarm notice (v2.7): shown when an alarm was missed and
+         deliberately not rung (more than 10 minutes late). Records may
+         come from this open or from a background receiver hours
+         earlier. Tap to dismiss. -->
+    <TextView
+        android:id="@+id/missedNotice"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="16dp"
+        android:layout_marginTop="10dp"
+        android:layout_marginRight="16dp"
+        android:clickable="true"
+        android:focusable="true"
+        android:textColor="@color/danger"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
     <ListView
         android:id="@+id/alarmList"
         android:layout_width="match_parent"
@@ -368,11 +385,23 @@
         android:layout_marginLeft="12dp"
         android:layout_marginTop="8dp"
         android:layout_marginRight="12dp"
-        android:layout_marginBottom="12dp"
+        android:layout_marginBottom="4dp"
         android:background="@drawable/btn_primary"
         android:paddingTop="12dp"
         android:paddingBottom="12dp"
         android:text="＋ 新建闹钟"
         android:textColor="#FFFFFF"
         android:textSize="16sp" />
+
+    <!-- Version line (v2.7): filled in at runtime from PackageManager,
+         e.g. "随机音乐闹钟 v2.7（18）". -->
+    <TextView
+        android:id="@+id/versionText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp"
+        android:gravity="center"
+        android:text="随机音乐闹钟"
+        android:textColor="@color/ink_secondary"
+        android:textSize="12sp" />
 </LinearLayout>

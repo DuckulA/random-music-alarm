@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
 import android.widget.TextView
+import android.widget.Toast
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -69,6 +70,27 @@ class RingActivity : Activity() {
         val activeSince = AlarmStore.prefs(this)
             .getLong(RingStarter.KEY_RING_ACTIVE_SINCE, 0L)
         if (System.currentTimeMillis() - activeSince > 10 * 60 * 1000L) {
+            // v2.7: the ring screen may be opened long after the alarm
+            // time (e.g. a fallback notification tapped hours later).
+            // The scheduled time rides in the intent when the screen was
+            // opened from a fallback notification; without it the old
+            // behaviour stands (lateness cannot be judged).
+            val trigger = intent.getLongExtra(Scheduler.EXTRA_TRIGGER, 0L)
+            if (CatchUp.isTooLate(trigger)) {
+                val now = System.currentTimeMillis()
+                DiagLog.log(
+                    this, "响铃页",
+                    "已错过 10 分钟以上，不补响：${a.name}（应响 " +
+                        "${Scheduler.fmt(trigger)}，打开时 ${Scheduler.fmt(now)}）"
+                )
+                MissedNotice.record(this, a.name, trigger, now)
+                Toast.makeText(
+                    this, "闹钟「${a.name}」已错过 10 分钟以上，不补响",
+                    Toast.LENGTH_LONG
+                ).show()
+                finish()
+                return
+            }
             DiagLog.log(this, "响铃页", "响铃服务未在运行，响铃页补启服务")
             RingStarter.startRing(this, a, "响铃页补启")
         }

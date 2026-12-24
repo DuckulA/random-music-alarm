@@ -47,7 +47,24 @@ class AlarmReceiver : BroadcastReceiver() {
             AlarmStore.prefs(context).getLong(
                 Scheduler.KEY_NEXT_TRIGGER_PREFIX + alarm.id, 0L
             )
+        val now = System.currentTimeMillis()
         logDelay(context, alarm, expected, "主触发")
+        // v2.7: a trigger more than 10 minutes late never rings (user
+        // decision 2026-12-24: "时间如果过了，就别补响了"). A frozen
+        // broadcast is delivered the moment the app is opened, so
+        // without this the alarm rings hours late. The next occurrence
+        // is still queued, and the miss is recorded so the main screen
+        // can show it instead of dropping it silently.
+        if (CatchUp.isTooLate(expected, now)) {
+            DiagLog.log(
+                context, "触发",
+                "已错过 10 分钟以上，不补响：${alarm.name}（应响 " +
+                    "${Scheduler.fmt(expected)}，实际到达 ${Scheduler.fmt(now)}）"
+            )
+            MissedNotice.record(context, alarm.name, expected, now)
+            queueNext(context, alarm, alarms)
+            return
+        }
         DiagLog.log(
             context, "触发",
             "主触发：${alarm.name} " +
@@ -119,6 +136,24 @@ class AlarmReceiver : BroadcastReceiver() {
                 context, "备份触发",
                 "主触发已响过（${(now - lastRing) / 1000} 秒前），备份跳过"
             )
+            return
+        }
+        // v2.7: same 10-minute window as the main trigger — and it must
+        // run AFTER the two rang checks above, or a backup arriving late
+        // for an occurrence that already rang on time would be logged
+        // as a false miss. The backup fires 60 s after the main
+        // trigger, so the window is measured from the main trigger
+        // (the occurrence time), not from the backup's own target. A
+        // frozen backup flushed hours late must not ring either.
+        val occurrence = if (trigger > 0L) trigger else backupTarget
+        if (CatchUp.isTooLate(occurrence, now)) {
+            DiagLog.log(
+                context, "备份触发",
+                "已超过 10 分钟宽限期，不补响：${alarm.name}（应响 " +
+                    "${Scheduler.fmt(occurrence)}，实际到达 ${Scheduler.fmt(now)}）"
+            )
+            MissedNotice.record(context, alarm.name, occurrence, now)
+            queueNext(context, alarm, alarms)
             return
         }
         DiagLog.log(
